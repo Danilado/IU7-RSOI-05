@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        checksum/oidc: {{ .Values.oidc | toJson | sha256sum }}
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: app
+          image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            - name: OIDC_ISSUER
+              value: {{ required "oidc.issuer is required" .Values.oidc.issuer | quote }}
+            - name: OIDC_AUDIENCE
+              value: {{ required "oidc.audience is required" .Values.oidc.audience | quote }}
+            - name: OIDC_JWKS_FILE
+              value: /etc/rsoi05/jwks.json
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if .Values.databaseSecretKey }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: rsoi05-db
+                  key: {{ .Values.databaseSecretKey }}
+            {{- end }}
+          volumeMounts:
+            - name: oidc
+              mountPath: /etc/rsoi05
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /manage/health
+              port: http
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /manage/health
+              port: http
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      volumes:
+        - name: oidc
+          configMap:
+            name: {{ .Release.Name }}-oidc

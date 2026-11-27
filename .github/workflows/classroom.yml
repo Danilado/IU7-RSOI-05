@@ -1,38 +1,77 @@
 name: GitHub Classroom Workflow
+
 on:
   push:
-    branches: [ master ]
+    branches: [master]
+
+permissions:
+  contents: read
+
 jobs:
-  build:
-    name: Autograding
-    runs-on: ubuntu-latest
+  deploy:
+    name: Deploy to homelab and run Classroom tests
+    runs-on: [self-hosted, linux, x64, rsoi05]
+    timeout-minutes: 35
+    concurrency:
+      group: rsoi05-test
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: write
+    env:
+      KUBECONFIG: /etc/rsoi05/runner.kubeconfig
+      NAMESPACE: rsoi05
+      VARIANT: v4
+      IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX }}
+      IMAGE_TAG: ${{ github.sha }}
+      INGRESS_HOST: ${{ vars.INGRESS_HOST }}
+      BASE_URL: ${{ vars.BASE_URL }}
+      OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
+      OIDC_AUDIENCE: ${{ vars.OIDC_CLIENT_ID }}
+      OIDC_TOKEN_URL: ${{ vars.OIDC_TOKEN_URL }}
+      OIDC_CLIENT_ID: ${{ vars.OIDC_CLIENT_ID }}
+      OIDC_CLIENT_SECRET: ${{ secrets.OIDC_CLIENT_SECRET }}
+      OIDC_TEST_USERNAME: ${{ vars.OIDC_TEST_USERNAME }}
+      OIDC_TEST_PASSWORD: ${{ secrets.OIDC_TEST_PASSWORD }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - uses: docker/setup-buildx-action@v2
-
-      # TODO build, publish to docker hub, deploy to k8s
-
-      - name: Run API Tests
-        uses: matt-ball/newman-action@master
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
-          collection: <variant>/postman/collection.json
-          environment: <variant>/postman/environment.json
-          delayRequest: 100
-          reporters: '[ "cli" ]'
-
-      - uses: education/autograding@v1
-        id: autograder
-        continue-on-error: true
-
-      - name: Github auto grader mark
-        uses: Romanow/google-sheet-autograder-marker@v1.0
-        with:
-          google_token: ${{secrets.GOOGLE_API_KEY}}
-          sheet_id: "1xkgjUX6Qmk7rdJG-QPOToav-HWWtthJjnShIKnw3oIY"
-          homework_number: 5
-          user_column: 'D'
-          column_offset: 'F'
-          mark: "'+"
+          node-version: 22
+      - name: Install Newman
+        run: |
+          npm install --prefix "$RUNNER_TEMP/rsoi05-tools" --no-save newman@6
+          echo "$RUNNER_TEMP/rsoi05-tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Run unit tests
+        run: |
+          for service in gateway library-service reservation-service rating-service; do
+            npm ci --prefix "$service"
+            npm run build --prefix "$service"
+          done
+          npm test --prefix gateway
+      - name: Build and publish images
+        run: bash scripts/build-images.sh
+      - name: Download OIDC public keys
+        run: bash scripts/configure-oidc.sh
+      - name: Deploy services
+        run: bash scripts/deploy.sh
+      - name: Check the Ingress
+        run: curl --fail --show-error --silent --retry 8 --retry-all-errors --max-time 5 "$BASE_URL/manage/health"
+      - name: Prepare Classroom test environment
+        run: |
+          umask 077
+          : > .github/classroom/runtime.env
+          for name in BASE_URL OIDC_TOKEN_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_TEST_USERNAME OIDC_TEST_PASSWORD; do
+            test -n "${!name}" || { echo "$name is required" >&2; exit 1; }
+            printf 'export %s=%q\n' "$name" "${!name}" >> .github/classroom/runtime.env
+          done
+      - name: Autograding
+        uses: education/autograding@v1
+      - name: Kubernetes status on failure
+        if: failure()
+        run: kubectl -n "$NAMESPACE" get deployment,statefulset,pod,service,ingress
+      - name: Remove Classroom credentials
+        if: always()
+        run: rm -f .github/classroom/runtime.env

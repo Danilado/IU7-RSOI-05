@@ -1,9 +1,9 @@
 {
   "tests": [
     {
-      "name": "Run Postman",
+      "name": "Library System v4 OAuth2",
       "setup": "",
-      "run": "newman run -e <variant>/postman/environment.json <variant>/postman/collection.json",
+      "run": "bash -c 'source .github/classroom/runtime.env && exec bash scripts/test-script.sh'",
       "input": "",
       "output": "",
       "comparison": "included",

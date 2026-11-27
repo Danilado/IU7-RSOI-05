@@ -2,6 +2,21 @@
 
 ![GitHub Classroom Workflow](../../workflows/GitHub%20Classroom%20Workflow/badge.svg?branch=master)
 
+## Реализация v4
+
+Library System перенесена из ЛР №4. Gateway и внутренние сервисы проверяют
+Bearer JWT (RS256) по локальному JWKS, включая `iss`, `aud`, `exp` и `nbf`.
+Пользователь определяется по `sub`. Токен передаётся между сервисами.
+Публичные ключи обновляются при запуске `scripts/configure-oidc.sh`
+и устанавливаются через общий Helm chart. Приложение не запрашивает
+Identity Provider при обработке API-запросов.
+
+Для Authentik нужен отдельный OAuth2 provider, RSA signing key и App Password
+тестового пользователя. При `grant_type=password` Authentik проверяет
+именно App Password. Namespace для выкладки — `rsoi05`.
+`scripts/test-script.sh` запускает проверки исходной коллекции v4 с адресом
+token endpoint провайдера и стандартными полями `client_id`/`client_secret`.
+
 ## OAuth2 Authorization
 
 ### Формулировка
